@@ -4,6 +4,14 @@ What changed in each release of VAIS Commander, newest first.
 
 ## Unreleased
 
+### Added
+
+- The sidebar shows how full each volume and network drive is: a thin bar
+  under the name, red when almost full, with the free and total space in a
+  tooltip.
+  Volumes mounted on demand (autofs) are neither mounted nor kept mounted
+  by it.
+
 ### Fixed
 
 - After opening a directory with a double click, the buttons above the

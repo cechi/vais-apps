@@ -323,28 +323,107 @@ pub fn open_terminal(dir: &Path) -> std::io::Result<()> {
 
 /// Human readable label for a location, for the path bar and tab titles.
 /// Free bytes on the file system holding `path`, for the panel footer.
-#[cfg(unix)]
 pub fn free_space(path: &Path) -> Option<u64> {
+    disk_space(path).map(|space| space.free)
+}
+
+/// The size of a file system and what of it is free for the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskSpace {
+    pub free: u64,
+    pub total: u64,
+}
+
+impl DiskSpace {
+    /// The part in use, 0 to 1.
+    pub fn used_fraction(self) -> f32 {
+        if self.total == 0 {
+            return 0.0;
+        }
+        (1.0 - self.free as f64 / self.total as f64).clamp(0.0, 1.0) as f32
+    }
+}
+
+#[cfg(unix)]
+pub fn disk_space(path: &Path) -> Option<DiskSpace> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: a valid C string and a zeroed struct the call fills in.
     let ok = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) } == 0;
-    ok.then(|| stat.f_bavail as u64 * stat.f_frsize as u64)
+    ok.then(|| DiskSpace {
+        free: stat.f_bavail as u64 * stat.f_frsize as u64,
+        total: stat.f_blocks as u64 * stat.f_frsize as u64,
+    })
 }
 
 #[cfg(windows)]
-pub fn free_space(path: &Path) -> Option<u64> {
+pub fn disk_space(path: &Path) -> Option<DiskSpace> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     use windows::core::PCWSTR;
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut free = 0u64;
+    let (mut free, mut total) = (0u64, 0u64);
     // SAFETY: a NUL-terminated wide string and valid out-pointers.
-    unsafe { GetDiskFreeSpaceExW(PCWSTR(wide.as_ptr()), Some(&mut free), None, None) }
-        .ok()
-        .map(|_| free)
+    unsafe {
+        GetDiskFreeSpaceExW(
+            PCWSTR(wide.as_ptr()),
+            Some(&mut free),
+            Some(&mut total),
+            None,
+        )
+    }
+    .ok()
+    .map(|_| DiskSpace { free, total })
+}
+
+/// Whether something is mounted at a volume's mount point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VolumeState {
+    /// An automount point (autofs) with nothing mounted on it: asking for
+    /// its free space would mount it.
+    Unmounted,
+    Mounted,
+    /// Mounted by an automounter, which unmounts it once it sits idle; every
+    /// look at it (even its free space) counts as use and keeps it mounted.
+    Automounted,
+}
+
+pub fn volume_state(mount: &Path) -> VolumeState {
+    #[cfg(target_os = "linux")]
+    if let Ok(mounts) = std::fs::read_to_string("/proc/self/mounts") {
+        return state_in(&mounts, mount);
+    }
+    let _ = mount;
+    VolumeState::Mounted
+}
+
+/// What `/proc/self/mounts` says about `mount`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn state_in(mounts: &str, mount: &Path) -> VolumeState {
+    let target = mount.to_string_lossy().replace(' ', "\\040");
+    let (mut automount, mut mounted) = (false, false);
+    for line in mounts.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(_dev), Some(at), Some(fstype)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if at == target {
+            if fstype == "autofs" {
+                automount = true;
+            } else {
+                mounted = true;
+            }
+        }
+    }
+    match (automount, mounted) {
+        (true, true) => VolumeState::Automounted,
+        (true, false) => VolumeState::Unmounted,
+        // Mounted, or no mount point of its own (`/home` on the root file system).
+        (false, _) => VolumeState::Mounted,
+    }
 }
 
 pub fn display_name(path: &Path) -> String {
@@ -365,6 +444,23 @@ mod tests {
     fn roots_are_never_empty() {
         assert!(!roots().is_empty());
         assert!(roots().iter().all(|r| r.is_absolute()));
+    }
+
+    #[test]
+    fn automount_points_count_only_when_mounted() {
+        let mounts = "\
+/dev/sda1 / ext4 rw 0 0
+systemd-1 /mnt/media autofs rw 0 0
+//nas/media /mnt/media cifs rw 0 0
+systemd-1 /mnt/backup autofs rw 0 0
+/dev/sdb1 /mnt/my\\040disk ext4 rw 0 0
+";
+        let state = |path: &str| state_in(mounts, Path::new(path));
+        assert_eq!(state("/mnt/media"), VolumeState::Automounted);
+        assert_eq!(state("/mnt/backup"), VolumeState::Unmounted);
+        assert_eq!(state("/mnt/my disk"), VolumeState::Mounted);
+        // On the root file system, not a mount of its own.
+        assert_eq!(state("/home"), VolumeState::Mounted);
     }
 
     #[test]

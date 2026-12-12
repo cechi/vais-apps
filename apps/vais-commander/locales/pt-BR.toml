@@ -529,3 +529,4 @@
 "{n} items were not restored:" = ["{n} item não foi restaurado:", "{n} itens não foram restaurados:"]
 "{path} already exists" = "{path} já existe"
 "{path}: not in the trash" = "{path}: não está na lixeira"
+"{free} free of {total}" = "{free} livres de {total}"

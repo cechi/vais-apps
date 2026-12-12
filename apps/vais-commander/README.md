@@ -386,7 +386,12 @@ panel, and files that exist already are asked about like with any copy.
 home and the standard user folders (XDG user dirs, else `~/Desktop` & co.), the root and
 mounted volumes (`/mnt`, `/media`, `/run/media`, `/home`, macOS `/Volumes`, Windows drives),
 and on Windows a **Network** group with mapped network drives and visited servers (see
-Platforms).
+Platforms). Volumes and network drives show how full they are in a thin bar under the name
+(red from 90 %; the free and total space in a tooltip), read in the background every 10
+seconds. A volume an automounter
+(autofs) mounts on demand shows it only while mounted, read once when it turns up and then
+only while the active panel is on it, so the sidebar neither mounts it nor keeps it
+mounted.
 The Favorites group also holds your own entries of two kinds: directories (the star next
 to a panel's path, or `Ctrl+D`, toggles the current one) and whole layouts (right-click a
 tab, "Add layout to favorites…", give it a name: the tab's grid and panel paths are saved

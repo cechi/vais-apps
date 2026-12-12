@@ -529,3 +529,4 @@
 "{n} items were not restored:" = ["{n} елемент не відновлено:", "{n} елементи не відновлено:", "{n} елементів не відновлено:"]
 "{path} already exists" = "{path} вже існує"
 "{path}: not in the trash" = "{path}: немає в смітнику"
+"{free} free of {total}" = "Вільно {free} з {total}"

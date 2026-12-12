@@ -529,3 +529,4 @@
 "{n} items were not restored:" = ["{n} 個の項目を復元できませんでした："]
 "{path} already exists" = "{path} は既に存在します"
 "{path}: not in the trash" = "{path}：ごみ箱にありません"
+"{free} free of {total}" = "{total} 中 {free} 空き"

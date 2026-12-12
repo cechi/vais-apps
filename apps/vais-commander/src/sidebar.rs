@@ -7,10 +7,15 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use crate::fs::format::human_size;
 use crate::platform;
 use crate::ui::{h_flex, v_flex};
 use crate::vfs::Location;
@@ -112,6 +117,13 @@ fn trash_place() -> Option<Place> {
     })
 }
 
+/// How often the free space of the volumes is read again (it falls during a
+/// copy, grows after a delete).
+const FREE_SPACE_POLL: Duration = Duration::from_secs(10);
+
+/// From this much in use a volume's bar turns red.
+const ALMOST_FULL: f32 = 0.9;
+
 /// How many recently visited directories the sidebar lists.
 pub const RECENT_LIMIT: usize = 10;
 
@@ -138,12 +150,17 @@ pub struct Sidebar {
     system_places: bool,
     /// Whether the Connections group is shown (not in the portal picker).
     show_connections: bool,
+    /// Free bytes on the volumes and network drives, read in the background.
+    free: HashMap<Location, platform::DiskSpace>,
+    /// Volumes whose free space is being read (a stuck network mount must
+    /// not pile up readers).
+    measuring: HashSet<Location>,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
 
 impl Sidebar {
-    pub fn new(collapsed: Vec<String>, system_places: bool, _cx: &mut Context<Self>) -> Self {
+    pub fn new(collapsed: Vec<String>, system_places: bool, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             places: Vec::new(),
             favorites: Vec::new(),
@@ -158,9 +175,70 @@ impl Sidebar {
             collapsed,
             system_places,
             show_connections: true,
+            free: HashMap::new(),
+            measuring: HashSet::new(),
         };
         this.refresh();
+        cx.spawn(async move |this, cx| {
+            loop {
+                if this
+                    .update(cx, |this, cx| this.measure_free_space(cx))
+                    .is_err()
+                {
+                    return;
+                }
+                cx.background_executor().timer(FREE_SPACE_POLL).await;
+            }
+        })
+        .detach();
         this
+    }
+
+    /// Read the free space of the volumes and network drives off the UI
+    /// thread (a network share can take a while to answer). An automounted
+    /// volume is read once when it turns up mounted and then only while the
+    /// active panel is on it: polling it would keep it mounted for good.
+    fn measure_free_space(&mut self, cx: &mut Context<Self>) {
+        for place in self.volumes.iter().chain(&self.network_drives) {
+            let Some(path) = place.path.as_local().map(|p| p.to_path_buf()) else {
+                continue;
+            };
+            if !self.measuring.insert(place.path.clone()) {
+                continue;
+            }
+            let known = self.free.contains_key(&place.path);
+            let in_use = self
+                .current
+                .as_ref()
+                .and_then(|c| c.as_local())
+                .is_some_and(|c| c.starts_with(&path));
+            let location = place.path.clone();
+            cx.spawn(async move |this, cx| {
+                // None: leave the last value.
+                let free: Option<Option<platform::DiskSpace>> = cx
+                    .background_spawn(async move {
+                        match platform::volume_state(&path) {
+                            platform::VolumeState::Unmounted => Some(None),
+                            platform::VolumeState::Automounted if known && !in_use => None,
+                            _ => Some(platform::disk_space(&path)),
+                        }
+                    })
+                    .await;
+                this.update(cx, |this, cx| {
+                    this.measuring.remove(&location);
+                    let changed = match free {
+                        None => false,
+                        Some(Some(space)) => this.free.insert(location, space) != Some(space),
+                        Some(None) => this.free.remove(&location).is_some(),
+                    };
+                    if changed {
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
     }
 
     /// Hide the Connections group and the trash (the portal picker returns
@@ -427,6 +505,11 @@ impl Sidebar {
                         place.layout.is_none() && self.current.as_ref() == Some(&place.path);
                     let path = place.path.clone();
                     let layout = place.layout;
+                    // Volumes and network drives show how full they are in a
+                    // thin bar under the name.
+                    let free = matches!(title, "Volumes" | "Network")
+                        .then(|| self.free.get(&place.path).copied())
+                        .flatten();
                     let row =
                         h_flex()
                             .id(("place", ix))
@@ -455,13 +538,15 @@ impl Sidebar {
                                     c.muted_foreground
                                 },
                             ))
-                            .child(
-                                div()
+                            .child(match free {
+                                None => div()
                                     .flex_none()
                                     .max_w_full()
                                     .truncate()
-                                    .child(place.name.clone()),
-                            )
+                                    .child(place.name.clone())
+                                    .into_any_element(),
+                                Some(space) => volume_name(&place.name, space, ix, c),
+                            })
                             .when_some(place.detail.clone(), |row, detail| {
                                 row.child(
                                     div()
@@ -616,6 +701,47 @@ impl Sidebar {
     }
 }
 
+/// A volume's name over a thin bar of how full it is (red when almost
+/// full), with the free and total space in a tooltip.
+fn volume_name(name: &str, space: platform::DiskSpace, ix: usize, c: &Colors) -> AnyElement {
+    let used = space.used_fraction();
+    let tip = t!(
+        "{free} free of {total}",
+        free = human_size(space.free),
+        total = human_size(space.total)
+    );
+    v_flex()
+        .id(("place-free", ix))
+        .flex_1()
+        .min_w_0()
+        .gap(rems(0.125))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        // A mount point keeps its last part ("…/download").
+        .child(
+            div()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
+                .child(name.to_string()),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(rems(0.1875))
+                .rounded_full()
+                .overflow_hidden()
+                .bg(c.bar_track)
+                .child(div().h_full().w(relative(used)).rounded_full().bg(
+                    if used >= ALMOST_FULL {
+                        c.bar_full
+                    } else {
+                        c.bar_fill
+                    },
+                )),
+        )
+        .into_any_element()
+}
+
 /// `path` with the home directory shortened to `~`.
 fn abbreviate(path: &std::path::Path, home: &std::path::Path) -> String {
     match path.strip_prefix(home) {
@@ -632,6 +758,11 @@ struct Colors {
     hover: Hsla,
     /// The line where a dragged favorite would land.
     drop: Hsla,
+    /// A volume's fullness bar: the empty part, the used part, and the used
+    /// part of an almost full volume.
+    bar_track: Hsla,
+    bar_fill: Hsla,
+    bar_full: Hsla,
 }
 
 impl Render for Sidebar {
@@ -643,6 +774,9 @@ impl Render for Sidebar {
             accent_foreground: theme.sidebar_accent_foreground,
             hover: theme.list_hover,
             drop: theme.primary,
+            bar_track: theme.sidebar_foreground.alpha(0.15),
+            bar_fill: theme.sidebar_foreground.alpha(0.55),
+            bar_full: theme.danger,
         };
         let (bg, fg, border) = (
             theme.sidebar,
@@ -698,6 +832,7 @@ impl Render for Sidebar {
                             .icon(IconName::RefreshCw)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.refresh();
+                                this.measure_free_space(cx);
                                 cx.notify();
                             })),
                     ),

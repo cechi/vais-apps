@@ -529,3 +529,4 @@
 "{n} items were not restored:" = ["{n} položka nebola obnovená:", "{n} položky neboli obnovené:", "{n} položiek nebolo obnovených:"]
 "{path} already exists" = "{path} už existuje"
 "{path}: not in the trash" = "{path}: nie je v koši"
+"{free} free of {total}" = "Voľné {free} z {total}"

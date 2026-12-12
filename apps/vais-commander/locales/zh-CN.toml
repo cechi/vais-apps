@@ -529,3 +529,4 @@
 "{n} items were not restored:" = ["{n} 个项目未能还原："]
 "{path} already exists" = "{path} 已存在"
 "{path}: not in the trash" = "{path}：不在回收站中"
+"{free} free of {total}" = "可用 {free}，共 {total}"
