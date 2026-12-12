@@ -13,7 +13,7 @@ What changed in each release of VAIS Commander, newest first.
   into a directory without reading it again.
 
 - The sidebar shows how full each volume and network drive is: the used
-  part of its row filled in, red when almost full, and free / total space
+  part of its row filled in, from green through yellow to red as it fills, and free / total space
   at the end of the row (`121/977G`, spelled out in a tooltip).
   Volumes mounted on demand (autofs) are neither mounted nor kept mounted
   by it.

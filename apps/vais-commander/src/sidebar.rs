@@ -121,7 +121,9 @@ fn trash_place() -> Option<Place> {
 /// copy, grows after a delete).
 const FREE_SPACE_POLL: Duration = Duration::from_secs(10);
 
-/// From this much in use a volume's bar turns red.
+/// The colour of a volume's used part goes from green through yellow
+/// (this much in use) to red (from this much on).
+const HALF_FULL: f32 = 0.6;
 const ALMOST_FULL: f32 = 0.9;
 
 /// How many recently visited directories the sidebar lists.
@@ -724,8 +726,7 @@ impl Sidebar {
     }
 }
 
-/// The used part of a volume's row, filled in from the left (red when
-/// almost full).
+/// The used part of a volume's row, filled in from the left, green to red.
 fn used_fill(space: platform::DiskSpace, c: &Colors) -> impl IntoElement {
     let used = space.used_fraction();
     div()
@@ -734,11 +735,38 @@ fn used_fill(space: platform::DiskSpace, c: &Colors) -> impl IntoElement {
         .bottom_0()
         .left_0()
         .w(relative(used))
-        .bg(if used >= ALMOST_FULL {
-            c.fill_full
-        } else {
-            c.fill
-        })
+        .bg(fill_color(used, c.fill))
+}
+
+/// Green when empty, yellow at [`HALF_FULL`], red from [`ALMOST_FULL`],
+/// shading smoothly in between.
+fn fill_color(used: f32, [green, yellow, red]: [Hsla; 3]) -> Hsla {
+    if used <= HALF_FULL {
+        mix(green, yellow, used / HALF_FULL)
+    } else {
+        mix(
+            yellow,
+            red,
+            ((used - HALF_FULL) / (ALMOST_FULL - HALF_FULL)).min(1.0),
+        )
+    }
+}
+
+/// `a` turned `t` (0–1) of the way to `b`, the short way round the hue.
+fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let t = t.clamp(0.0, 1.0);
+    let mut dh = b.h - a.h;
+    if dh > 0.5 {
+        dh -= 1.0;
+    } else if dh < -0.5 {
+        dh += 1.0;
+    }
+    Hsla {
+        h: (a.h + dh * t).rem_euclid(1.0),
+        s: a.s + (b.s - a.s) * t,
+        l: a.l + (b.l - a.l) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
 }
 
 /// A volume's free / total space, at the end of its row.
@@ -798,9 +826,8 @@ struct Colors {
     hover: Hsla,
     /// The line where a dragged favorite would land.
     drop: Hsla,
-    /// The used part of a volume's row, and of an almost full volume's.
-    fill: Hsla,
-    fill_full: Hsla,
+    /// The used part of a volume's row: empty, half full, almost full.
+    fill: [Hsla; 3],
 }
 
 impl Render for Sidebar {
@@ -812,8 +839,7 @@ impl Render for Sidebar {
             accent_foreground: theme.sidebar_accent_foreground,
             hover: theme.list_hover,
             drop: theme.primary,
-            fill: theme.sidebar_foreground.alpha(0.09),
-            fill_full: theme.danger.alpha(0.22),
+            fill: [theme.green, theme.yellow, theme.red].map(|c| c.alpha(0.22)),
         };
         let (bg, fg, border) = (
             theme.sidebar,
@@ -977,8 +1003,28 @@ impl Render for Sidebar {
 
 #[cfg(test)]
 mod tests {
-    use super::free_of_total;
+    use super::{fill_color, free_of_total, mix};
     use crate::platform::DiskSpace;
+    use gpui_kit::hsla;
+
+    #[test]
+    fn the_fill_goes_green_yellow_red() {
+        let (green, yellow, red) = (
+            hsla(120. / 360., 0.5, 0.5, 1.),
+            hsla(60. / 360., 0.5, 0.5, 1.),
+            hsla(355. / 360., 0.5, 0.5, 1.),
+        );
+        let stops = [green, yellow, red];
+        assert_eq!(fill_color(0.0, stops), green);
+        assert_eq!(fill_color(0.6, stops), yellow);
+        assert_eq!(fill_color(0.95, stops), red);
+        let between = fill_color(0.3, stops);
+        assert!((between.h - 90. / 360.).abs() < 1e-4);
+        // Yellow to a red just below 360°: through orange, not round
+        // through green and blue.
+        let orange = mix(yellow, red, 0.5);
+        assert!(orange.h < 60. / 360. && orange.h > 0.0);
+    }
 
     #[test]
     fn free_of_total_is_short() {

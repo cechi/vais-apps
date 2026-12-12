@@ -405,8 +405,9 @@ home and the standard user folders (XDG user dirs, else `~/Desktop` & co.), the 
 mounted volumes (`/mnt`, `/media`, `/run/media`, `/home`, macOS `/Volumes`, Windows drives),
 and on Windows a **Network** group with mapped network drives and visited servers (see
 Platforms). Volumes and network drives show how full they are: the used part of the row
-is filled in (red from 90 %) and its end shows free / total space in short (`121/977G`,
-spelled out in a tooltip), read in the background every 10 seconds. A volume an automounter
+is filled in, shading from green through yellow (60 %) to red (90 % and more), and its
+end shows free / total space in short (`121/977G`, spelled out in a tooltip), read in
+the background every 10 seconds. A volume an automounter
 (autofs) mounts on demand shows it only while mounted, read once when it turns up and then
 only while the active panel is on it, so the sidebar neither mounts it nor keeps it
 mounted.
