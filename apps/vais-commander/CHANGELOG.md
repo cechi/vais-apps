@@ -2,6 +2,14 @@
 
 What changed in each release of VAIS Commander, newest first.
 
+## Unreleased
+
+### Fixed
+
+- After opening a directory with a double click, the buttons above the
+  panel (back, forward, the path, the star) lit up under the mouse again
+  only after a click, and that first click did nothing.
+
 ## 0.5.2 - 2026-11-12
 
 ### Added

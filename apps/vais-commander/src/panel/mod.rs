@@ -1509,8 +1509,6 @@ impl FilePanel {
         if plain && row.is_none() && !self.state.marked.is_empty() {
             self.state.clear_marks();
         }
-        // Re-render before the first mouse move so the body only offers the
-        // rubber band drag when the press was not on a marked row.
         cx.notify();
     }
 
@@ -2643,7 +2641,7 @@ impl FilePanel {
                     None => div().size(rems(3.)).child(icon).into_any_element(),
                 };
                 v_flex()
-                    .id(("cell", ix))
+                    .id(("cell", entry_key(entry)))
                     .w(rems(THUMB_CELL_REMS))
                     .h(rems(THUMB_ROW_REMS))
                     .flex_none()
@@ -2670,7 +2668,7 @@ impl FilePanel {
                     )
             }
             _ => h_flex()
-                .id(("cell", ix))
+                .id(("cell", entry_key(entry)))
                 .w(rems(BRIEF_CELL_REMS))
                 .h(rems(ROW_HEIGHT_REMS))
                 .flex_none()
@@ -2755,7 +2753,7 @@ impl FilePanel {
         };
 
         let row = h_flex()
-            .id(("row", ix))
+            .id(("row", entry_key(entry)))
             .h(rems(ROW_HEIGHT_REMS))
             .w_full()
             .overflow_hidden()
@@ -2805,6 +2803,18 @@ struct EntryLook {
 }
 
 /// Text and colour of a column for `entry`.
+/// The id of an entry's row or cell: by the entry, not by its index. GPUI
+/// keeps an element's press across frames; keyed by index, a double click
+/// that opens a directory left the press on the row now showing a different
+/// entry, and that row dragged by itself once it became the cursor.
+fn entry_key(entry: &Entry) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    entry.location.hash(&mut hasher);
+    entry.is_parent.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn column_value(column: Column, entry: &Entry, look: &EntryLook, c: &Colors) -> (String, Hsla) {
     let muted = c.muted_foreground;
     match column {
@@ -3008,8 +3018,6 @@ impl Render for FilePanel {
         let active = self.focus_handle.contains_focused(window, cx) || self.focus_lent;
         let body_drop_bg = colors.primary.alpha(0.12);
         let marquee_color = colors.primary;
-        // A press on a marked row belongs to the file drag, not the rubber band.
-        let marquee_allowed = !matches!(self.pending_press, Some((_, _, true)));
         // Grid geometry follows the body width measured at the last frame.
         self.per_row = self.cells_per_row(window);
         if std::mem::take(&mut self.pending_scroll) {
@@ -3412,10 +3420,15 @@ impl Render for FilePanel {
                                     MouseButton::Left,
                                     cx.listener(Self::on_body_mouse_down),
                                 )
-                                .when(marquee_allowed, |d| {
-                                    d.on_drag(MarqueeDrag { panel: self.index }, |_, _, _, cx| {
-                                        cx.new(|_| EmptyPreview)
-                                    })
+                                // Always offered: a body that drops its drag
+                                // listener between a press and the release
+                                // keeps GPUI's press pending, and the next move
+                                // starts an invisible drag that swallows hover
+                                // and the next click. A press on a marked or
+                                // cursor row starts the row's file drag first,
+                                // and `on_marquee_move` ignores it.
+                                .on_drag(MarqueeDrag { panel: self.index }, |_, _, _, cx| {
+                                    cx.new(|_| EmptyPreview)
                                 })
                                 .on_drag_move(cx.listener(
                                     |this, ev: &DragMoveEvent<MarqueeDrag>, window, cx| {
