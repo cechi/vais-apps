@@ -4,7 +4,8 @@
 //! a header, files are tiles coloured by extension (the ten that take the
 //! most space get colours of their own, in the legend).
 //!
-//! The tree is read once in the background ([`scan`]); going into one of
+//! The tree is read once in the background ([`scan`]) and drawn as it
+//! grows, a few times a second; going into one of
 //! its directories (a double click, or the panel's own navigation) shows
 //! that part without reading it again, and `Ctrl+R` reads it afresh. When
 //! the panel's listing refreshes (files deleted or written), the shown
@@ -50,12 +51,15 @@ const MAX_TILES: usize = 150_000;
 /// How often the progress of a scan is shown.
 const PROGRESS_TICK: Duration = Duration::from_millis(250);
 
-/// A finished scan.
+/// A scan's tree: finished, or what a running scan found so far.
 struct Scanned {
     root: PathBuf,
     node: Node,
-    /// The extensions with colours of their own, largest first.
+    /// The extensions with colours of their own, by colour (see
+    /// [`keep_colours`]).
     extensions: Vec<String>,
+    /// The whole tree, not a snapshot of a scan still running.
+    complete: bool,
 }
 
 /// A scan in progress.
@@ -118,13 +122,16 @@ pub struct Treemap {
     /// Where the canvas was painted, for hit tests.
     origin: Rc<Cell<Point<Pixels>>>,
     hovered: Option<usize>,
+    /// Where the mouse is over the map, to find the tile under it again
+    /// when the layout changes.
+    mouse: Option<Point<Pixels>>,
+    /// Where the map was last laid out.
+    bounds: Option<Bounds<Pixels>>,
     /// The name of the entry under the panel's cursor, outlined in the map
     /// (what F5, F6 or F8 would act on).
     cursor: Option<String>,
     /// The tiles, painted as a view of their own (see [`MapView`]).
     map: Option<Entity<MapView>>,
-    /// The generation the map was last told about.
-    map_generation: u64,
 }
 
 /// The tiles of the map. A view of its own so that it is cached: moving the
@@ -170,9 +177,10 @@ impl Treemap {
             layout: Rc::new(RefCell::new(None)),
             origin: Rc::new(Cell::new(Point::default())),
             hovered: None,
+            mouse: None,
+            bounds: None,
             cursor: None,
             map: None,
-            map_generation: 0,
         }
     }
 
@@ -210,7 +218,7 @@ impl Treemap {
                 self.root = None;
                 self.scanning = None;
                 self.hovered = None;
-                self.generation += 1;
+                self.changed(cx);
                 cx.notify();
             }
             return;
@@ -221,11 +229,12 @@ impl Treemap {
         }
         self.root = Some(local.clone());
         self.hovered = None;
-        self.generation += 1;
+        self.changed(cx);
         let covered = self.scanned.as_ref().is_some_and(|s| {
-            local
-                .strip_prefix(&s.root)
-                .is_ok_and(|rel| s.node.descend(rel).is_some())
+            s.complete
+                && local
+                    .strip_prefix(&s.root)
+                    .is_ok_and(|rel| s.node.descend(rel).is_some())
         });
         // A scan of a directory above it will cover it too.
         let coming = self
@@ -243,6 +252,10 @@ impl Treemap {
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         if self.scanning.take().is_some() {
             self.root = None;
+            if self.scanned.as_ref().is_some_and(|s| !s.complete) {
+                self.scanned = None;
+                self.changed(cx);
+            }
             cx.notify();
         }
     }
@@ -272,17 +285,15 @@ impl Treemap {
                         started.elapsed(),
                         progress.files.load(Ordering::Relaxed)
                     );
-                    let extensions = node
-                        .as_ref()
-                        .map(|n| scan::top_extensions(n, COLORED_EXTENSIONS))
-                        .unwrap_or_default();
+                    let extensions = progress.top_extensions(COLORED_EXTENSIONS);
                     tx.send((node, extensions)).ok();
                 }
             })
             .ok();
         let task = cx.spawn({
-            let root = root.clone();
+            let (root, progress) = (root.clone(), progress.clone());
             async move |this, cx| {
+                let mut drawn = 0;
                 loop {
                     cx.background_executor().timer(PROGRESS_TICK).await;
                     let done = match rx.try_recv() {
@@ -291,16 +302,35 @@ impl Treemap {
                         // The thread is gone without a word (it panicked).
                         Err(_) => Some((None, Vec::new())),
                     };
-                    let finished = this.update(cx, |this, cx| {
-                        if let Some((node, extensions)) = done {
-                            this.finish_scan(root.clone(), node, extensions);
+                    if let Some((node, extensions)) = done {
+                        this.update(cx, |this, cx| {
+                            this.finish_scan(root.clone(), node, extensions, cx);
                             cx.notify();
-                            return true;
+                        })
+                        .ok();
+                        return;
+                    }
+                    // What it found so far, copied off the main thread;
+                    // nothing new to draw while it waits on the disk.
+                    let files = progress.files.load(Ordering::Relaxed);
+                    let snapshot = if files != drawn {
+                        drawn = files;
+                        let progress = progress.clone();
+                        cx.background_spawn(async move {
+                            let node = progress.snapshot()?;
+                            Some((node, progress.top_extensions(COLORED_EXTENSIONS)))
+                        })
+                        .await
+                    } else {
+                        None
+                    };
+                    let alive = this.update(cx, |this, cx| {
+                        if let Some((node, extensions)) = snapshot {
+                            this.show_snapshot(&root, node, extensions, cx);
                         }
                         cx.notify();
-                        false
                     });
-                    if finished.unwrap_or(true) {
+                    if alive.is_err() {
                         return;
                     }
                 }
@@ -313,7 +343,53 @@ impl Treemap {
         });
     }
 
-    fn finish_scan(&mut self, root: PathBuf, node: Option<Node>, extensions: Vec<String>) {
+    /// What is shown changed: lay it out and paint the tiles again. The map
+    /// is told here, not while rendering: a view notified during a frame
+    /// is not drawn again until something else asks for a frame.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.generation += 1;
+        if let Some(map) = &self.map {
+            map.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// Draw what the running scan of `root` found so far.
+    fn show_snapshot(
+        &mut self,
+        root: &Path,
+        node: Node,
+        extensions: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.scanning.as_ref().map(|s| s.root.as_path()) != Some(root) {
+            return;
+        }
+        self.failed = false;
+        let extensions = self.keep_colours(extensions);
+        self.scanned = Some(Scanned {
+            root: root.to_path_buf(),
+            node,
+            extensions,
+            complete: false,
+        });
+        self.changed(cx);
+    }
+
+    /// The extensions of a new snapshot (largest first), each that was
+    /// coloured before keeping its colour, so the map does not change
+    /// colours a few times a second as the scan goes.
+    fn keep_colours(&self, extensions: Vec<String>) -> Vec<String> {
+        let before = self.scanned.as_ref().map_or(&[][..], |s| &s.extensions[..]);
+        keep_colours(before, extensions)
+    }
+
+    fn finish_scan(
+        &mut self,
+        root: PathBuf,
+        node: Option<Node>,
+        extensions: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.scanning.as_ref().map(|s| &s.root) != Some(&root) {
             return;
         }
@@ -324,13 +400,15 @@ impl Treemap {
             task.detach();
         }
         self.failed = node.is_none();
+        let extensions = self.keep_colours(extensions);
         self.scanned = node.map(|node| Scanned {
             root,
             node,
             extensions,
+            complete: true,
         });
         self.hovered = None;
-        self.generation += 1;
+        self.changed(cx);
     }
 
     /// The panel's listing of `path` was read again: bring the tree in line
@@ -367,7 +445,7 @@ impl Treemap {
         // Directories are not in a listing's sizes: keep what the scan found.
         if scanned.node.sync(rel, &listing) == Some(true) {
             self.hovered = None;
-            self.generation += 1;
+            self.changed(cx);
             cx.notify();
         }
     }
@@ -415,6 +493,7 @@ impl Treemap {
     }
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.mouse = Some(event.position);
         let hovered = self.tile_at(event.position);
         if hovered != self.hovered {
             self.hovered = hovered;
@@ -460,33 +539,28 @@ impl Treemap {
         if self.unsupported {
             return t!("The treemap shows local directories only").to_string();
         }
-        if let Some(scanning) = &self.scanning {
+        let progress = self.scanning.as_ref().map(|scanning| {
             let files = scanning.progress.files.load(Ordering::Relaxed);
             let bytes = scanning.progress.bytes.load(Ordering::Relaxed);
-            return format!(
+            format!(
                 "{} {} · {}",
                 t!("Scanning…"),
                 tn!("{n} file", "{n} files", files),
                 human_size(bytes)
-            );
+            )
+        });
+        let hovered = self.hovered_status();
+        if let Some(progress) = progress {
+            return match hovered {
+                Some(hovered) => format!("{progress}  │  {hovered}"),
+                None => progress,
+            };
         }
         if self.failed {
             return t!("The directory cannot be read").to_string();
         }
-        let describe = |node: &Node, name: &str| {
-            let files = tn!("{n} file", "{n} files", node.files);
-            if node.is_dir {
-                format!("{name} · {} · {files}", human_size(node.size))
-            } else {
-                format!("{name} · {}", human_size(node.size))
-            }
-        };
-        if let Some(ix) = self.hovered
-            && let Some((node, path)) = self.tile_target(ix)
-            && let Some(root) = &self.root
-        {
-            let rel = path.strip_prefix(root).unwrap_or(&path);
-            return describe(node, &rel.to_string_lossy());
+        if let Some(hovered) = hovered {
+            return hovered;
         }
         match self.shown() {
             Some((_, node, root)) => describe(node, &platform::display_name(root)),
@@ -494,8 +568,16 @@ impl Treemap {
         }
     }
 
+    /// What is under the mouse: path, size, files.
+    fn hovered_status(&self) -> Option<String> {
+        let (node, path) = self.tile_target(self.hovered?)?;
+        let rel = path.strip_prefix(self.root.as_ref()?).unwrap_or(&path);
+        Some(describe(node, &rel.to_string_lossy()))
+    }
+
     /// Lay out the shown directory in `bounds`, unless it already is.
     fn ensure_layout(&mut self, bounds: Bounds<Pixels>, window: &Window) {
+        self.bounds = Some(bounds);
         self.origin.set(bounds.origin);
         let rem = window.rem_size();
         let key = (
@@ -533,16 +615,42 @@ impl Treemap {
             }
             None => Vec::new(),
         };
-        if self.hovered.is_some_and(|h| h >= tiles.len()) {
-            self.hovered = None;
-        }
         *self.layout.borrow_mut() = Some(Layout { key, tiles });
+        // The tiles moved: whatever is under the mouse now.
+        self.hovered = self.mouse.and_then(|p| self.tile_at(p));
     }
 }
 
 impl Default for Treemap {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// `next` (largest first) reordered so that an extension also in `before`
+/// stays at its place there, which is its colour; the others fill the free
+/// places in their order.
+fn keep_colours(before: &[String], next: Vec<String>) -> Vec<String> {
+    let mut places: Vec<Option<String>> = (0..next.len())
+        .map(|i| before.get(i).filter(|ext| next.contains(ext)).cloned())
+        .collect();
+    let kept: Vec<String> = places.iter().flatten().cloned().collect();
+    let mut rest = next.into_iter().filter(|ext| !kept.contains(ext));
+    for place in &mut places {
+        if place.is_none() {
+            *place = rest.next();
+        }
+    }
+    places.into_iter().flatten().collect()
+}
+
+/// A line of the status: a name, its size and files.
+fn describe(node: &Node, name: &str) -> String {
+    if node.is_dir {
+        let files = tn!("{n} file", "{n} files", node.files);
+        format!("{name} · {} · {files}", human_size(node.size))
+    } else {
+        format!("{name} · {}", human_size(node.size))
     }
 }
 
@@ -563,12 +671,18 @@ fn lay_out(
     if count == 0 || rect.w < 1.0 || rect.h < 1.0 {
         return;
     }
-    let sizes: Vec<f64> = node.children[..count]
+    let mut sizes: Vec<f64> = node.children[..count]
         .iter()
         .map(|c| c.size as f64)
         .collect();
+    // A snapshot of a running scan leaves out what is too small to draw:
+    // its space stays empty rather than going to the rest.
+    let listed: u64 = node.children[..count].iter().map(|c| c.size).sum();
+    if node.size > listed {
+        sizes.push((node.size - listed) as f64);
+    }
     let rects = squarify(&sizes, rect);
-    for (index, (child, r)) in node.children.iter().zip(rects).enumerate() {
+    for (index, (child, r)) in node.children[..count].iter().zip(rects).enumerate() {
         // Too small to see (or to point at): the rest is smaller still.
         if r.w < 3.0 || r.h < 3.0 {
             if r.w * r.h < 1.0 {
@@ -779,7 +893,11 @@ fn fit_label(
 }
 
 impl Render for Treemap {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The outlines below are tiles of the new layout, not the last one.
+        if let Some(bounds) = self.bounds {
+            self.ensure_layout(bounds, window);
+        }
         let palette = Palette::new(cx);
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
@@ -787,7 +905,7 @@ impl Render for Treemap {
         let legend: Vec<(String, Hsla)> = self
             .scanned
             .as_ref()
-            .filter(|_| self.scanning.is_none() && self.shown().is_some())
+            .filter(|_| self.shown().is_some())
             .map(|s| {
                 s.extensions
                     .iter()
@@ -812,10 +930,6 @@ impl Render for Treemap {
                 map
             }
         };
-        if self.map_generation != self.generation {
-            self.map_generation = self.generation;
-            map.update(cx, |_, cx| cx.notify());
-        }
         let layout = self.layout.clone();
         let origin = self.origin.clone();
         let marks = [
@@ -844,8 +958,11 @@ impl Render for Treemap {
                     .overflow_hidden()
                     .on_mouse_move(cx.listener(Self::on_mouse_move))
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        if !hovered && this.hovered.take().is_some() {
-                            cx.notify();
+                        if !hovered {
+                            this.mouse = None;
+                            if this.hovered.take().is_some() {
+                                cx.notify();
+                            }
                         }
                     }))
                     .on_click(cx.listener(Self::on_click))
@@ -883,5 +1000,25 @@ impl Render for Treemap {
                         )
                     }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keep_colours;
+
+    #[test]
+    fn colours_stay_with_their_extensions() {
+        let v = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // mkv overtook jpg, pdf dropped out for zip.
+        let before = v(&["jpg", "mkv", "pdf"]);
+        let next = v(&["mkv", "jpg", "zip"]);
+        assert_eq!(keep_colours(&before, next), v(&["jpg", "mkv", "zip"]));
+        // More coloured than before: the new ones take the places after.
+        assert_eq!(
+            keep_colours(&v(&["a"]), v(&["b", "a", "c"])),
+            v(&["a", "b", "c"])
+        );
+        assert_eq!(keep_colours(&[], v(&["x", "y"])), v(&["x", "y"]));
     }
 }

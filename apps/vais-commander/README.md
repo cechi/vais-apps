@@ -269,8 +269,10 @@ Each panel has its own view, saved with the tab:
   directory's whole tree is read in the background and drawn as nested rectangles whose
   area is their size: directories as boxes with their name and size in a header, files
   as tiles coloured by extension (the ten extensions that take the most space have
-  colours of their own, listed in the legend under the map). The line under the map shows
-  the scan's progress, then the path, size and file count of what is under the mouse.
+  colours of their own, listed in the legend under the map). The map is drawn as the
+  scan goes, a few times a second, and fills in as it reads on; an extension keeps its
+  colour while it stays among the ten. The line under the map shows the scan's progress
+  and the path, size and file count of what is under the mouse.
   A click puts the panel's cursor on the entry the tile belongs to (outlined in the map,
   so `F5`, `F6` and `F8` act on it); a double click goes into a directory (a file: into
   its directory, cursor on it). Going into a directory of the tree and back up, by

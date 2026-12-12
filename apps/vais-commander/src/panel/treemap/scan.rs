@@ -2,11 +2,16 @@
 //! the directories. One file system only, like `du -x`: other mounts under
 //! the directory (network shares, automount points, `/proc`) are not
 //! entered, so a scan of `/` neither crawls the network nor mounts anything.
+//!
+//! While it runs, the tree grows in a shared form ([`Dir`]) that
+//! [`Progress::snapshot`] copies, leaving out what is too small to see, so
+//! the map can be drawn as the scan goes.
 
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use rayon::prelude::*;
 
@@ -48,8 +53,7 @@ impl Node {
 
     /// Sum the children up and sort them, largest first.
     fn total(&mut self) {
-        self.children
-            .sort_unstable_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)));
+        sort(&mut self.children);
         self.size = self.children.iter().map(|c| c.size).sum();
         self.files = self.children.iter().map(|c| c.files).sum();
     }
@@ -124,13 +128,106 @@ impl Node {
     }
 }
 
-/// Shared between the scan and the UI: how far it got, and a way to stop it.
+/// Largest first, by name among equals.
+fn sort(nodes: &mut [Node]) {
+    nodes.sort_unstable_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)));
+}
+
+/// A copy of `node` without what is smaller than `min` (its size still
+/// counts what is left out).
+fn pruned(node: &Node, min: u64) -> Node {
+    Node {
+        name: node.name.clone(),
+        size: node.size,
+        files: node.files,
+        is_dir: node.is_dir,
+        children: node
+            .children
+            .iter()
+            .take_while(|c| c.size >= min)
+            .map(|c| pruned(c, min))
+            .collect(),
+    }
+}
+
+/// A directory while the scan is in it: sums of what was found so far, the
+/// files and finished subdirectories, and the subdirectories still read.
+struct Dir {
+    name: Box<str>,
+    size: AtomicU64,
+    files: AtomicU64,
+    state: Mutex<DirState>,
+}
+
+#[derive(Default)]
+struct DirState {
+    done: Vec<Node>,
+    running: Vec<Arc<Dir>>,
+}
+
+impl Dir {
+    fn new(name: &str) -> Arc<Self> {
+        Arc::new(Dir {
+            name: name.into(),
+            size: AtomicU64::new(0),
+            files: AtomicU64::new(0),
+            state: Mutex::default(),
+        })
+    }
+
+    /// The finished directory, its children moved out.
+    fn take_node(&self) -> Node {
+        let done = std::mem::take(&mut self.state.lock().unwrap().done);
+        Node::dir(&self.name, done)
+    }
+
+    /// What was found so far, without what is smaller than `min`.
+    fn snapshot(&self, min: u64) -> Node {
+        let (mut children, running) = {
+            let state = self.state.lock().unwrap();
+            let done: Vec<Node> = state
+                .done
+                .iter()
+                .filter(|c| c.size >= min)
+                .map(|c| pruned(c, min))
+                .collect();
+            (done, state.running.clone())
+        };
+        children.extend(
+            running
+                .iter()
+                .filter(|d| d.size.load(Ordering::Relaxed) >= min)
+                .map(|d| d.snapshot(min)),
+        );
+        sort(&mut children);
+        // Read after the children, so the sums are not behind theirs.
+        let size = self.size.load(Ordering::Relaxed);
+        let files = self.files.load(Ordering::Relaxed);
+        Node {
+            name: self.name.clone(),
+            size: size.max(children.iter().map(|c| c.size).sum()),
+            files: files.max(children.iter().map(|c| c.files).sum()),
+            is_dir: true,
+            children,
+        }
+    }
+}
+
+/// Shared between the scan and the UI: how far it got, the tree so far, and
+/// a way to stop it.
 #[derive(Default)]
 pub struct Progress {
     pub files: AtomicU64,
     pub bytes: AtomicU64,
     cancel: AtomicBool,
+    root: OnceLock<Arc<Dir>>,
+    /// Bytes by extension.
+    extensions: Mutex<HashMap<String, u64>>,
 }
+
+/// A snapshot leaves out what takes less than this share of the whole: far
+/// below the smallest tile the map draws.
+const SNAPSHOT_DETAIL: u64 = 500_000;
 
 impl Progress {
     pub fn cancel(&self) {
@@ -139,6 +236,26 @@ impl Progress {
 
     fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// The tree found so far, without what is too small to draw; none
+    /// before the scan has started.
+    pub fn snapshot(&self) -> Option<Node> {
+        let root = self.root.get()?;
+        let min = (root.size.load(Ordering::Relaxed) / SNAPSHOT_DETAIL).max(1);
+        Some(root.snapshot(min))
+    }
+
+    /// The extensions that take the most space so far, largest first.
+    pub fn top_extensions(&self, count: usize) -> Vec<String> {
+        let sizes = self.extensions.lock().unwrap();
+        let mut sizes: Vec<(&String, &u64)> = sizes.iter().filter(|(_, s)| **s > 0).collect();
+        sizes.sort_unstable_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        sizes
+            .into_iter()
+            .take(count)
+            .map(|(ext, _)| ext.clone())
+            .collect()
     }
 }
 
@@ -159,43 +276,76 @@ pub fn scan(root: &Path, progress: &Progress) -> Option<Node> {
         .thread_name(|i| format!("treemap-scan-{i}"))
         .build()
         .ok()?;
-    let node = pool.install(|| scan_dir(root, &name, device, progress));
-    (!progress.cancelled()).then_some(node)
+    let dir = progress.root.get_or_init(|| Dir::new(&name)).clone();
+    pool.install(|| scan_dir(root, &dir, &[], device, progress));
+    (!progress.cancelled()).then(|| dir.take_node())
 }
 
 /// Enough to keep a disk or a share busy without taking every core.
 const SCAN_THREADS: usize = 8;
 
-fn scan_dir(path: &Path, name: &str, device: Option<u64>, progress: &Progress) -> Node {
-    if progress.cancelled() {
-        return Node::dir(name, Vec::new());
-    }
-    let Ok(read) = fs::read_dir(path) else {
-        return Node::dir(name, Vec::new());
-    };
-    let mut children = Vec::new();
-    let mut dirs = Vec::new();
-    for entry in read.flatten() {
-        // Not followed: a link counts as itself, never as what it points to.
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        let entry_name = entry.file_name().to_string_lossy().into_owned();
-        if meta.is_dir() {
-            if device.is_none() || device_of(&meta) == device {
-                dirs.push((entry.path(), entry_name));
+/// Read `path` into `dir` and its subdirectories in parallel, then hand
+/// the finished node to the directory above (the last of `ancestors`).
+fn scan_dir(
+    path: &Path,
+    dir: &Arc<Dir>,
+    ancestors: &[&Dir],
+    device: Option<u64>,
+    progress: &Progress,
+) {
+    if !progress.cancelled()
+        && let Ok(read) = fs::read_dir(path)
+    {
+        let mut files = Vec::new();
+        let mut dirs = Vec::new();
+        let (mut bytes, mut extensions) = (0, HashMap::<String, u64>::new());
+        for entry in read.flatten() {
+            // Not followed: a link counts as itself, never as what it points to.
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let entry_name = entry.file_name().to_string_lossy().into_owned();
+            if meta.is_dir() {
+                if device.is_none() || device_of(&meta) == device {
+                    dirs.push((entry.path(), Dir::new(&entry_name)));
+                }
+                continue;
             }
-            continue;
+            bytes += meta.len();
+            if let Some(ext) = extension(&entry_name) {
+                *extensions.entry(ext).or_default() += meta.len();
+            }
+            files.push(Node::file(&entry_name, meta.len()));
         }
-        progress.files.fetch_add(1, Ordering::Relaxed);
-        progress.bytes.fetch_add(meta.len(), Ordering::Relaxed);
-        children.push(Node::file(&entry_name, meta.len()));
-    }
-    children.par_extend(
+        let count = files.len() as u64;
+        progress.files.fetch_add(count, Ordering::Relaxed);
+        progress.bytes.fetch_add(bytes, Ordering::Relaxed);
+        if !extensions.is_empty() {
+            let mut all = progress.extensions.lock().unwrap();
+            for (ext, size) in extensions {
+                *all.entry(ext).or_default() += size;
+            }
+        }
+        for d in std::iter::once(&**dir).chain(ancestors.iter().copied()) {
+            d.size.fetch_add(bytes, Ordering::Relaxed);
+            d.files.fetch_add(count, Ordering::Relaxed);
+        }
+        {
+            let mut state = dir.state.lock().unwrap();
+            state.done.extend(files);
+            state.running.extend(dirs.iter().map(|(_, d)| d.clone()));
+        }
+        let mut chain = ancestors.to_vec();
+        chain.push(dir);
         dirs.into_par_iter()
-            .map(|(path, name)| scan_dir(&path, &name, device, progress)),
-    );
-    Node::dir(name, children)
+            .for_each(|(path, child)| scan_dir(&path, &child, &chain, device, progress));
+    }
+    if let Some(parent) = ancestors.last() {
+        let mut state = parent.state.lock().unwrap();
+        let node = dir.take_node();
+        state.running.retain(|d| !Arc::ptr_eq(d, dir));
+        state.done.push(node);
+    }
 }
 
 #[cfg(unix)]
@@ -215,24 +365,6 @@ fn device_of(_meta: &fs::Metadata) -> Option<u64> {
 pub fn extension(name: &str) -> Option<String> {
     let (stem, ext) = name.rsplit_once('.')?;
     (!stem.is_empty() && !ext.is_empty()).then(|| ext.to_lowercase())
-}
-
-/// The extensions that take the most space in the tree, largest first.
-pub fn top_extensions(root: &Node, count: usize) -> Vec<String> {
-    fn walk(node: &Node, sizes: &mut HashMap<String, u64>) {
-        for child in &node.children {
-            if child.is_dir {
-                walk(child, sizes);
-            } else if let Some(ext) = extension(&child.name) {
-                *sizes.entry(ext).or_default() += child.size;
-            }
-        }
-    }
-    let mut sizes = HashMap::new();
-    walk(root, &mut sizes);
-    let mut sizes: Vec<(String, u64)> = sizes.into_iter().filter(|(_, s)| *s > 0).collect();
-    sizes.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    sizes.into_iter().take(count).map(|(ext, _)| ext).collect()
 }
 
 #[cfg(test)]
@@ -256,8 +388,42 @@ mod tests {
         assert_eq!(root.children[0].size, 1500);
         let inner = root.descend(Path::new("big/inner")).unwrap();
         assert_eq!(inner.size, 500);
-        assert_eq!(top_extensions(&root, 5), vec!["bin", "txt"]);
+        assert_eq!(progress.top_extensions(5), vec!["bin", "txt"]);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_snapshot_shows_the_tree_so_far() {
+        // root: a finished "photos", a "videos" still being read, a file.
+        let root = Dir::new("root");
+        let videos = Dir::new("videos");
+        let photos = Node::dir(
+            "photos",
+            vec![Node::file("a.jpg", 300), Node::file("tiny.jpg", 1)],
+        );
+        videos
+            .state
+            .lock()
+            .unwrap()
+            .done
+            .push(Node::file("a.mkv", 1000));
+        for (dir, size, files) in [(&videos, 1000, 1), (&root, 1351, 4)] {
+            dir.size.store(size, Ordering::Relaxed);
+            dir.files.store(files, Ordering::Relaxed);
+        }
+        {
+            let mut state = root.state.lock().unwrap();
+            state.done.extend([photos, Node::file("notes.txt", 50)]);
+            state.running.push(videos.clone());
+        }
+        let snapshot = root.snapshot(10);
+        assert_eq!((snapshot.size, snapshot.files), (1351, 4));
+        let names: Vec<&str> = snapshot.children.iter().map(|c| &*c.name).collect();
+        assert_eq!(names, ["videos", "photos", "notes.txt"]);
+        // Too small to draw: left out, but still in the sizes.
+        let photos = snapshot.descend(Path::new("photos")).unwrap();
+        assert_eq!((photos.size, photos.children.len()), (301, 1));
+        assert_eq!(snapshot.children[0].children.len(), 1);
     }
 
     #[test]
