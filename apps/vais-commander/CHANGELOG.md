@@ -12,9 +12,9 @@ What changed in each release of VAIS Commander, newest first.
   by extension, filling in as the scan goes. A click puts the cursor on the entry, a double click goes
   into a directory without reading it again.
 
-- The sidebar shows how full each volume and network drive is: a thin bar
-  under the name, red when almost full, with the free and total space in a
-  tooltip.
+- The sidebar shows how full each volume and network drive is: the used
+  part of its row filled in, red when almost full, and free / total space
+  at the end of the row (`121/977G`, spelled out in a tooltip).
   Volumes mounted on demand (autofs) are neither mounted nor kept mounted
   by it.
 

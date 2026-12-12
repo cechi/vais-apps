@@ -505,14 +505,15 @@ impl Sidebar {
                         place.layout.is_none() && self.current.as_ref() == Some(&place.path);
                     let path = place.path.clone();
                     let layout = place.layout;
-                    // Volumes and network drives show how full they are in a
-                    // thin bar under the name.
+                    // Volumes and network drives show how full they are: the
+                    // used part of the row filled in, free / total at its end.
                     let free = matches!(title, "Volumes" | "Network")
                         .then(|| self.free.get(&place.path).copied())
                         .flatten();
                     let row =
                         h_flex()
                             .id(("place", ix))
+                            .relative()
                             .w_full()
                             .h(rems(1.75))
                             .px_3()
@@ -525,6 +526,8 @@ impl Sidebar {
                             .text_sm()
                             .when(selected, |d| d.bg(c.accent).text_color(c.accent_foreground))
                             .hover(|s| s.bg(c.hover))
+                            // First, so the icon and the name paint over it.
+                            .when_some(free, |row, space| row.child(used_fill(space, c)))
                             .on_click(cx.listener(move |_this, _, _window, cx| {
                                 cx.emit(match layout {
                                     Some(ix) => SidebarEvent::OpenLayout(ix),
@@ -545,7 +548,27 @@ impl Sidebar {
                                     .truncate()
                                     .child(place.name.clone())
                                     .into_any_element(),
-                                Some(space) => volume_name(&place.name, space, ix, c),
+                                // A mount point keeps its last part ("…/download").
+                                Some(_) => div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis_start()
+                                    .child(place.name.clone())
+                                    .into_any_element(),
+                            })
+                            .when_some(free, |row, space| {
+                                row.child(free_space(space, selected, c)).tooltip(
+                                    move |window, cx| {
+                                        Tooltip::new(t!(
+                                            "{free} free of {total}",
+                                            free = human_size(space.free),
+                                            total = human_size(space.total)
+                                        ))
+                                        .build(window, cx)
+                                    },
+                                )
                             })
                             .when_some(place.detail.clone(), |row, detail| {
                                 row.child(
@@ -701,45 +724,62 @@ impl Sidebar {
     }
 }
 
-/// A volume's name over a thin bar of how full it is (red when almost
-/// full), with the free and total space in a tooltip.
-fn volume_name(name: &str, space: platform::DiskSpace, ix: usize, c: &Colors) -> AnyElement {
+/// The used part of a volume's row, filled in from the left (red when
+/// almost full).
+fn used_fill(space: platform::DiskSpace, c: &Colors) -> impl IntoElement {
     let used = space.used_fraction();
-    let tip = t!(
-        "{free} free of {total}",
-        free = human_size(space.free),
-        total = human_size(space.total)
-    );
-    v_flex()
-        .id(("place-free", ix))
-        .flex_1()
-        .min_w_0()
-        .gap(rems(0.125))
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        // A mount point keeps its last part ("…/download").
-        .child(
-            div()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis_start()
-                .child(name.to_string()),
-        )
-        .child(
-            div()
-                .w_full()
-                .h(rems(0.1875))
-                .rounded_full()
-                .overflow_hidden()
-                .bg(c.bar_track)
-                .child(div().h_full().w(relative(used)).rounded_full().bg(
-                    if used >= ALMOST_FULL {
-                        c.bar_full
-                    } else {
-                        c.bar_fill
-                    },
-                )),
-        )
-        .into_any_element()
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .w(relative(used))
+        .bg(if used >= ALMOST_FULL {
+            c.fill_full
+        } else {
+            c.fill
+        })
+}
+
+/// A volume's free / total space, at the end of its row.
+fn free_space(space: platform::DiskSpace, selected: bool, c: &Colors) -> impl IntoElement {
+    div()
+        .flex_none()
+        .text_xs()
+        .text_color(if selected {
+            c.accent_foreground
+        } else {
+            c.muted_foreground
+        })
+        .child(free_of_total(space))
+}
+
+/// Free / total, short enough for a narrow sidebar: "121/977G", "3.9/4.0T",
+/// "512M/2.0T" when the units differ.
+fn free_of_total(space: platform::DiskSpace) -> String {
+    let (free, unit) = short_size(space.free);
+    let (total, total_unit) = short_size(space.total);
+    if unit == total_unit {
+        format!("{free}/{total}{unit}")
+    } else {
+        format!("{free}{unit}/{total}{total_unit}")
+    }
+}
+
+/// A size in binary units as a number and a letter: one decimal below 10.
+fn short_size(bytes: u64) -> (String, &'static str) {
+    const UNITS: [&str; 6] = ["B", "K", "M", "G", "T", "P"];
+    let (mut value, mut unit) = (bytes as f64, 0);
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    let number = if value < 10.0 && unit > 0 {
+        format!("{value:.1}")
+    } else {
+        format!("{value:.0}")
+    };
+    (number, UNITS[unit])
 }
 
 /// `path` with the home directory shortened to `~`.
@@ -758,11 +798,9 @@ struct Colors {
     hover: Hsla,
     /// The line where a dragged favorite would land.
     drop: Hsla,
-    /// A volume's fullness bar: the empty part, the used part, and the used
-    /// part of an almost full volume.
-    bar_track: Hsla,
-    bar_fill: Hsla,
-    bar_full: Hsla,
+    /// The used part of a volume's row, and of an almost full volume's.
+    fill: Hsla,
+    fill_full: Hsla,
 }
 
 impl Render for Sidebar {
@@ -774,9 +812,8 @@ impl Render for Sidebar {
             accent_foreground: theme.sidebar_accent_foreground,
             hover: theme.list_hover,
             drop: theme.primary,
-            bar_track: theme.sidebar_foreground.alpha(0.15),
-            bar_fill: theme.sidebar_foreground.alpha(0.55),
-            bar_full: theme.danger,
+            fill: theme.sidebar_foreground.alpha(0.09),
+            fill_full: theme.danger.alpha(0.22),
         };
         let (bg, fg, border) = (
             theme.sidebar,
@@ -935,5 +972,22 @@ impl Render for Sidebar {
                     )
                     .child(Scrollbar::vertical(&self.scroll).viewport_from_layout()),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::free_of_total;
+    use crate::platform::DiskSpace;
+
+    #[test]
+    fn free_of_total_is_short() {
+        const G: u64 = 1 << 30;
+        let space = |free, total| free_of_total(DiskSpace { free, total });
+        assert_eq!(space(121 * G, 977 * G), "121/977G");
+        assert_eq!(space(4 * G, 4096 * G), "4.0G/4.0T");
+        assert_eq!(space(3994 * G, 4096 * G), "3.9/4.0T");
+        assert_eq!(space(62_669 * G, 63_181 * G), "61/62T");
+        assert_eq!(space(512, 1024), "512B/1.0K");
     }
 }

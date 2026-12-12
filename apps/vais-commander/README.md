@@ -404,9 +404,9 @@ panel, and files that exist already are asked about like with any copy.
 home and the standard user folders (XDG user dirs, else `~/Desktop` & co.), the root and
 mounted volumes (`/mnt`, `/media`, `/run/media`, `/home`, macOS `/Volumes`, Windows drives),
 and on Windows a **Network** group with mapped network drives and visited servers (see
-Platforms). Volumes and network drives show how full they are in a thin bar under the name
-(red from 90 %; the free and total space in a tooltip), read in the background every 10
-seconds. A volume an automounter
+Platforms). Volumes and network drives show how full they are: the used part of the row
+is filled in (red from 90 %) and its end shows free / total space in short (`121/977G`,
+spelled out in a tooltip), read in the background every 10 seconds. A volume an automounter
 (autofs) mounts on demand shows it only while mounted, read once when it turns up and then
 only while the active panel is on it, so the sidebar neither mounts it nor keeps it
 mounted.
