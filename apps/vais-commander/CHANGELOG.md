@@ -6,6 +6,12 @@ What changed in each release of VAIS Commander, newest first.
 
 ### Added
 
+- A fifth panel view, Treemap (`Ctrl+F5`): what takes the space, like
+  WinDirStat or SpaceSniffer. The directory's whole tree is read in the
+  background and drawn as nested rectangles sized by their files, coloured
+  by extension. A click puts the cursor on the entry, a double click goes
+  into a directory without reading it again.
+
 - The sidebar shows how full each volume and network drive is: a thin bar
   under the name, red when almost full, with the free and total space in a
   tooltip.

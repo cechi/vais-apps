@@ -530,3 +530,9 @@
 "{path} already exists" = "{path} は既に存在します"
 "{path}: not in the trash" = "{path}：ごみ箱にありません"
 "{free} free of {total}" = "{total} 中 {free} 空き"
+"Treemap" = "ツリーマップ"
+"Treemap view" = "ツリーマップ表示"
+"Scanning…" = "スキャン中…"
+"{n} files" = ["{n} 個のファイル"]
+"The treemap shows local directories only" = "ツリーマップはローカルのディレクトリのみ表示できます"
+"The directory cannot be read" = "ディレクトリを読み取れません"

@@ -176,7 +176,7 @@ Keys below are for Linux/Windows; on macOS read `Ctrl` as `Cmd` (see Platforms).
 | `Ctrl+E` | Focus the command line |
 | `Ctrl+Shift+B` / `` Ctrl+` `` / `Ctrl+Shift+N` | Agents panel: toggle / focus it or go back to the files / new session |
 | `Ctrl+Enter` / `Ctrl+Shift+Enter` | Put the name / full path of the entry under the cursor on the command line |
-| `Ctrl+F1` / `Ctrl+F2` / `Ctrl+F3` / `Ctrl+F4` | View: brief (names in columns) / full (list with columns) / thumbnails / terminal; also the view button after the path and the panel's context menu. See Views |
+| `Ctrl+F1` / `Ctrl+F2` / `Ctrl+F3` / `Ctrl+F4` / `Ctrl+F5` | View: brief (names in columns) / full (list with columns) / thumbnails / terminal / treemap; also the view button after the path and the panel's context menu. See Views |
 | `Ctrl+Shift+Q` | Preview of the entry under the cursor: off → bottom → right (also in the view button's menu). See Views |
 | `Ctrl+Shift+F3` / `F4` / `F5` / `F6` | Sort by name / type / modified / size; the same key again flips the direction. Clicking a column header does the same, the panel's context menu lists the keys too |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut the marked (or cursor) entries, paste them into the active panel's directory (also in the context menus); pasting a copy into its own directory asks for the copy's name (`report (1).pdf`). Cut entries are dimmed until pasted; the status bar shows what is waiting. With no files waiting, `Ctrl+V` saves an image from the system clipboard (a screenshot, a copied picture) into the directory, asking for the file name first |
@@ -264,6 +264,22 @@ Each panel has its own view, saved with the tab:
   running, and `Ctrl+F4` comes back to it; `exit` in the shell goes back to the listing,
   a failed start or a non-zero exit stays on screen with a Restart button. A panel saved
   in the terminal view starts a new shell at the next start.
+  `Ctrl+F5` in the shell switches to the treemap.
+- **Treemap** (`Ctrl+F5`): what takes the space, like WinDirStat or SpaceSniffer. The
+  directory's whole tree is read in the background and drawn as nested rectangles whose
+  area is their size: directories as boxes with their name and size in a header, files
+  as tiles coloured by extension (the ten extensions that take the most space have
+  colours of their own, listed in the legend under the map). The line under the map shows
+  the scan's progress, then the path, size and file count of what is under the mouse.
+  A click puts the panel's cursor on the entry the tile belongs to (outlined in the map,
+  so `F5`, `F6` and `F8` act on it); a double click goes into a directory (a file: into
+  its directory, cursor on it). Going into a directory of the tree and back up, by
+  double click or by the panel's own keys, shows it without reading it again; `Ctrl+R`
+  reads it afresh. Files deleted or written in the shown directory show up as its listing
+  refreshes. The scan sizes files by their length and stays on one file system, like
+  `du -x`: mounts below (network shares, automount points) are left out, and links are
+  not followed. Local directories only; switching to another view stops a scan still
+  running.
 
 Any listing view can show a **preview** of the entry under the cursor at the bottom or the right of
 the panel, with a divider to resize it: the second section of the view button's menu (and
@@ -471,7 +487,7 @@ src/app.rs         Workspace: tabs, tab bar, theme, persistence
 src/tabs.rs        Tab + TabContent enum (Grid today; settings etc. later)
 src/grid_view.rs   GridView: 9 panels, grid layout, focus between panels
 src/layout/        Layout {rows, cols} + grid rendering with nested resizable groups
-src/panel/         FilePanel entity (rendering, actions), PanelState (cursor, marks), view.rs (view modes, columns, preview side), preview.rs (the preview pane)
+src/panel/         FilePanel entity (rendering, actions), PanelState (cursor, marks), view.rs (view modes, columns, preview side), preview.rs (the preview pane), treemap/ (the treemap view: scan, squarified layout, painting)
 src/vfs/           Location (local path, connection + path, path in an archive, or the trash) and the Backend trait; local.rs is the disk, sftp.rs libssh2, ftp.rs suppaftp, archive.rs zip/tar/7z/rar, trash.rs the trash (list, restore, empty)
 src/connections.rs saved connections, the backend registry, the connection manager (connect on the background executor, keyring)
 src/connections_view.rs  the connection manager tab

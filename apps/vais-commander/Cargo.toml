@@ -49,6 +49,9 @@ sevenz-rust2 = { version = "0.24", default-features = false, features = ["bzip2"
 unrar = "0.5"
 alacritty_terminal = { version = "0.26", default-features = false }
 serde_json = "1"
+# The treemap view scans directory trees in parallel (already in the graph
+# through gpui).
+rayon = "1"
 
 [target.'cfg(unix)'.dependencies]
 # statvfs for the free-space figure in the panel footer.

@@ -530,3 +530,9 @@
 "{path} already exists" = "{path} já existe"
 "{path}: not in the trash" = "{path}: não está na lixeira"
 "{free} free of {total}" = "{free} livres de {total}"
+"Treemap" = "Mapa de espaço"
+"Treemap view" = "Exibição em mapa de espaço"
+"Scanning…" = "Analisando…"
+"{n} files" = ["{n} arquivo", "{n} arquivos"]
+"The treemap shows local directories only" = "O mapa de espaço mostra apenas pastas locais"
+"The directory cannot be read" = "Não é possível ler a pasta"

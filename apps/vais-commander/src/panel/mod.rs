@@ -2,6 +2,7 @@
 
 pub mod preview;
 pub mod state;
+pub mod treemap;
 pub mod view;
 
 use std::cell::Cell;
@@ -223,6 +224,9 @@ pub struct FilePanel {
     /// The shell of the terminal view: started when the view is first
     /// shown, kept while the panel lives (the listing views leave it running).
     terminal: Option<(Entity<TerminalView>, Subscription)>,
+    /// The treemap view: made when first shown, keeping its scanned tree
+    /// while the panel lives.
+    treemap: Option<(Entity<treemap::Treemap>, Subscription)>,
     /// The listing view to go back to when the shell exits.
     file_view: ViewMode,
     _subscriptions: Vec<Subscription>,
@@ -356,6 +360,7 @@ impl FilePanel {
             per_row: 1,
             pending_scroll: false,
             terminal: None,
+            treemap: None,
             file_view: match cfg.view {
                 ViewMode::Terminal => ViewMode::Full,
                 view => view,
@@ -451,6 +456,11 @@ impl FilePanel {
             return;
         }
         let leaving_full = self.view == ViewMode::Full;
+        if self.view == ViewMode::Treemap
+            && let Some((treemap, _)) = &self.treemap
+        {
+            treemap.update(cx, |treemap, cx| treemap.hide(cx));
+        }
         self.view = mode;
         if mode != ViewMode::Terminal {
             self.file_view = mode;
@@ -762,7 +772,16 @@ impl FilePanel {
                         // leaves the view where the user scrolled it.
                         let refresh = select.is_none() && panel.state.path == path;
                         let anchor = refresh.then(|| panel.view_anchor()).flatten();
-                        panel.state.set_entries(path, entries, select.as_ref());
+                        panel
+                            .state
+                            .set_entries(path.clone(), entries, select.as_ref());
+                        if refresh && let Some((treemap, _)) = &panel.treemap {
+                            let (entries, hidden) =
+                                (&panel.state.all_entries, panel.state.show_hidden);
+                            treemap.update(cx, |treemap, cx| {
+                                treemap.listing_changed(&path, entries, hidden, cx)
+                            });
+                        }
                         if let Some(anchor) = anchor {
                             panel.keep_view_anchor(anchor);
                         } else if !refresh {
@@ -1425,7 +1444,9 @@ impl FilePanel {
 
     fn row_height_rems(&self) -> f32 {
         match self.view {
-            ViewMode::Full | ViewMode::Brief | ViewMode::Terminal => ROW_HEIGHT_REMS,
+            ViewMode::Full | ViewMode::Brief | ViewMode::Terminal | ViewMode::Treemap => {
+                ROW_HEIGHT_REMS
+            }
             ViewMode::Thumbnails => THUMB_ROW_REMS,
         }
     }
@@ -1437,7 +1458,7 @@ impl FilePanel {
     /// Width of one cell in a grid view; `None` means a full-width row.
     fn cell_width_rems(&self) -> Option<f32> {
         match self.view {
-            ViewMode::Full | ViewMode::Terminal => None,
+            ViewMode::Full | ViewMode::Terminal | ViewMode::Treemap => None,
             ViewMode::Brief => Some(BRIEF_CELL_REMS),
             ViewMode::Thumbnails => Some(THUMB_CELL_REMS),
         }
@@ -2009,6 +2030,50 @@ impl FilePanel {
     }
     fn on_reload(&mut self, _: &Reload, _: &mut Window, cx: &mut Context<Self>) {
         self.reload(cx);
+        if self.view == ViewMode::Treemap
+            && let Some((treemap, _)) = &self.treemap
+        {
+            treemap.update(cx, |treemap, cx| treemap.rescan(cx));
+        }
+    }
+
+    /// The treemap view, made on first use, showing the panel's directory.
+    fn treemap(&mut self, cx: &mut Context<Self>) -> Entity<treemap::Treemap> {
+        let treemap = match &self.treemap {
+            Some((treemap, _)) => treemap.clone(),
+            None => {
+                let treemap = cx.new(|_| treemap::Treemap::new());
+                let subscription = cx.subscribe(&treemap, |this, _, event, cx| match event {
+                    treemap::TreemapEvent::Select(location) => {
+                        if let Some(ix) = this
+                            .state
+                            .entries
+                            .iter()
+                            .position(|e| !e.is_parent && e.location == *location)
+                        {
+                            this.state.move_cursor_to(ix);
+                            cx.notify();
+                        }
+                    }
+                    treemap::TreemapEvent::Open { dir, select } => {
+                        this.navigate_to_select(dir.clone(), select.clone(), cx);
+                    }
+                });
+                self.treemap = Some((treemap.clone(), subscription));
+                treemap
+            }
+        };
+        let path = self.state.path.clone();
+        let cursor = self
+            .state
+            .current()
+            .filter(|e| !e.is_parent)
+            .map(|e| e.name.clone());
+        treemap.update(cx, |treemap, cx| {
+            treemap.show(&path, cx);
+            treemap.set_cursor(cursor, cx);
+        });
+        treemap
     }
     fn on_sort_by(&mut self, action: &SortBy, _: &mut Window, cx: &mut Context<Self>) {
         self.sort_by(action.key, cx);
@@ -3394,6 +3459,12 @@ impl Render for FilePanel {
                             .min_h_0()
                             .w_full()
                             .child(terminal)
+                            .into_any_element(),
+                        None if self.view == ViewMode::Treemap => div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(self.treemap(cx))
                             .into_any_element(),
                         None => self.with_preview(
                             column_header,

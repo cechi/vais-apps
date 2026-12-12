@@ -1,8 +1,8 @@
 //! How a panel shows its entries: the full list with columns, a brief
-//! multi-column list of names, or a grid of thumbnails. Also which optional
-//! columns the full view shows.
+//! multi-column list of names, a grid of thumbnails, or a treemap of what
+//! takes the space. Also which optional columns the full view shows.
 
-use gpui_kit::component::IconName;
+use gpui_kit::assets::IconName;
 use serde::{Deserialize, Serialize};
 
 use crate::fs::SortKey;
@@ -19,14 +19,18 @@ pub enum ViewMode {
     Thumbnails,
     /// A shell in the panel's directory instead of the listing.
     Terminal,
+    /// The directory's whole tree as nested rectangles sized by the space
+    /// they take.
+    Treemap,
 }
 
 impl ViewMode {
-    pub const ALL: [ViewMode; 4] = [
+    pub const ALL: [ViewMode; 5] = [
         ViewMode::Full,
         ViewMode::Brief,
         ViewMode::Thumbnails,
         ViewMode::Terminal,
+        ViewMode::Treemap,
     ];
 
     pub fn label(self) -> &'static str {
@@ -35,6 +39,7 @@ impl ViewMode {
             ViewMode::Brief => t!("Brief"),
             ViewMode::Thumbnails => t!("Thumbnails"),
             ViewMode::Terminal => t!("Terminal"),
+            ViewMode::Treemap => t!("Treemap"),
         }
     }
 
@@ -45,6 +50,7 @@ impl ViewMode {
             ViewMode::Brief => t!("Brief view"),
             ViewMode::Thumbnails => t!("Thumbnails view"),
             ViewMode::Terminal => t!("Terminal view"),
+            ViewMode::Treemap => t!("Treemap view"),
         }
     }
 
@@ -54,6 +60,7 @@ impl ViewMode {
             ViewMode::Brief => IconName::GalleryVerticalEnd,
             ViewMode::Thumbnails => IconName::LayoutDashboard,
             ViewMode::Terminal => IconName::SquareTerminal,
+            ViewMode::Treemap => IconName::LayoutPanelLeft,
         }
     }
 

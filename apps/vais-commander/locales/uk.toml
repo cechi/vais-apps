@@ -530,3 +530,9 @@
 "{path} already exists" = "{path} вже існує"
 "{path}: not in the trash" = "{path}: немає в смітнику"
 "{free} free of {total}" = "Вільно {free} з {total}"
+"Treemap" = "Карта зайнятості"
+"Treemap view" = "Карта зайнятості"
+"Scanning…" = "Сканування…"
+"{n} files" = ["{n} файл", "{n} файли", "{n} файлів"]
+"The treemap shows local directories only" = "Карта зайнятості показує лише локальні каталоги"
+"The directory cannot be read" = "Не вдається прочитати каталог"

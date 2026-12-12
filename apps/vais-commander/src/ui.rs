@@ -10,10 +10,10 @@ pub fn v_flex() -> Div {
     div().flex().flex_col()
 }
 
-gpui_kit::assets::icon_assets!(ExtraIcons, [Trash]);
+gpui_kit::assets::icon_assets!(ExtraIcons, [Trash, LayoutPanelLeft]);
 
 /// The kit's default icons plus the few more of the Lucide catalog the app
-/// draws (the trash in the sidebar).
+/// draws (the trash in the sidebar, the treemap view's icon).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AppAssets;
 

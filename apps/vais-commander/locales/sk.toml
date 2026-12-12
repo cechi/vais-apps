@@ -530,3 +530,9 @@
 "{path} already exists" = "{path} už existuje"
 "{path}: not in the trash" = "{path}: nie je v koši"
 "{free} free of {total}" = "Voľné {free} z {total}"
+"Treemap" = "Mapa obsadenia"
+"Treemap view" = "Mapa obsadenia"
+"Scanning…" = "Prehľadávam…"
+"{n} files" = ["{n} súbor", "{n} súbory", "{n} súborov"]
+"The treemap shows local directories only" = "Mapa obsadenia zobrazí len miestne adresáre"
+"The directory cannot be read" = "Adresár sa nedá prečítať"

@@ -7437,6 +7437,7 @@ dependencies = [
  "notify",
  "open",
  "raw-window-handle",
+ "rayon",
  "regex",
  "resvg 0.46.0",
  "serde",

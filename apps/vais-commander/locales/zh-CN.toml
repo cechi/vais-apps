@@ -530,3 +530,9 @@
 "{path} already exists" = "{path} 已存在"
 "{path}: not in the trash" = "{path}：不在回收站中"
 "{free} free of {total}" = "可用 {free}，共 {total}"
+"Treemap" = "矩形树图"
+"Treemap view" = "矩形树图视图"
+"Scanning…" = "正在扫描…"
+"{n} files" = ["{n} 个文件"]
+"The treemap shows local directories only" = "矩形树图只能显示本地目录"
+"The directory cannot be read" = "无法读取该目录"

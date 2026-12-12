@@ -342,6 +342,13 @@ pub fn bindings() -> Vec<KeyBinding> {
             },
             p,
         ),
+        KeyBinding::new(
+            "ctrl-f5",
+            SetView {
+                mode: ViewMode::Treemap,
+            },
+            p,
+        ),
         // Not `secondary`: Cmd+Shift+Q logs out on macOS.
         KeyBinding::new("ctrl-shift-q", CyclePreview, p),
         // Sorting: Ctrl+Shift+F3 name, F4 type, F5 time, F6 size.
@@ -413,6 +420,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         ("ctrl-f1", ViewMode::Brief),
         ("ctrl-f2", ViewMode::Full),
         ("ctrl-f3", ViewMode::Thumbnails),
+        ("ctrl-f5", ViewMode::Treemap),
     ] {
         v.push(KeyBinding::new(key, SetView { mode }, tp));
     }
