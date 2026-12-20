@@ -344,12 +344,13 @@ impl Treemap {
     }
 
     /// What is shown changed: lay it out and paint the tiles again. The map
-    /// is told here, not while rendering: a view notified during a frame
-    /// is not drawn again until something else asks for a frame.
+    /// is told after the current update: this also runs while the panel
+    /// renders (it shows the treemap's directory), and a view notified
+    /// during a frame is not drawn again until something else asks for one.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
-        if let Some(map) = &self.map {
-            map.update(cx, |_, cx| cx.notify());
+        if let Some(map) = self.map.clone() {
+            cx.defer(move |cx| map.update(cx, |_, cx| cx.notify()));
         }
     }
 

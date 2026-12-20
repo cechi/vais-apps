@@ -2,6 +2,14 @@
 
 What changed in each release of VAIS Commander, newest first.
 
+## Unreleased
+
+### Fixed
+
+- The treemap did not always redraw after going into or out of a directory
+  from the keyboard (`Enter`, `Backspace`): the status line showed the new
+  directory while the map still showed the old one until the mouse moved.
+
 ## 0.6.0 - 2026-12-12
 
 ### Added

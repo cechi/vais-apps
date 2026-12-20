@@ -465,6 +465,7 @@ impl FilePanel {
         if mode != ViewMode::Terminal {
             self.file_view = mode;
         }
+        self.sync_treemap(cx);
         // Only the full view scrolls sideways.
         let handle = self.scroll.0.borrow().base_handle.clone();
         let offset = handle.offset();
@@ -775,6 +776,7 @@ impl FilePanel {
                         panel
                             .state
                             .set_entries(path.clone(), entries, select.as_ref());
+                        panel.sync_treemap(cx);
                         if refresh && let Some((treemap, _)) = &panel.treemap {
                             let (entries, hidden) =
                                 (&panel.state.all_entries, panel.state.show_hidden);
@@ -2074,6 +2076,15 @@ impl FilePanel {
             treemap.set_cursor(cursor, cx);
         });
         treemap
+    }
+
+    /// Show the panel's directory in the treemap when that is the view.
+    /// Called where the directory or the view changes, not only while
+    /// rendering: a map changed during a frame waits for the next one.
+    fn sync_treemap(&mut self, cx: &mut Context<Self>) {
+        if self.view == ViewMode::Treemap {
+            self.treemap(cx);
+        }
     }
     fn on_sort_by(&mut self, action: &SortBy, _: &mut Window, cx: &mut Context<Self>) {
         self.sort_by(action.key, cx);
