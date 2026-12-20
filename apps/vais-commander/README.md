@@ -162,7 +162,7 @@ Keys below are for Linux/Windows; on macOS read `Ctrl` as `Cmd` (see Platforms).
 | `Ctrl+M` / `Ctrl+U` | Mark / unmark entries matching a pattern (`*.ext` of the current file is offered) |
 | `Esc` | Cancel path edit, dismiss error, or clear marks |
 | `Enter` | Enter directory (`..` goes up) |
-| `→` / `←` | Expand the directory under the cursor inline (tree view) / collapse it, or jump to the parent row |
+| `→` / `←` | Full view: `→` expands the directory under the cursor inline, and goes into it when it is already expanded; `←` collapses an expanded directory or jumps to the parent row, and on a top-level row goes up to the parent directory (cursor on the one it came from). Treemap: into the directory / up. Brief and thumbnails: the cursor sideways |
 | `Backspace` | Parent directory |
 | `Alt+←` / `Alt+→` | Back / forward in the panel's history (also the arrows before the path) |
 | `Ctrl+L` | Edit the path (`~` expands); `Enter` to go, `Esc` to cancel. The path bar is also a breadcrumb: click a segment to go there, click the space after it to edit |

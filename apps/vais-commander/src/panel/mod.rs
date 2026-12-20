@@ -1679,12 +1679,22 @@ impl FilePanel {
             return;
         }
         let ix = self.state.cursor;
-        if !self.state.is_expanded(ix) {
+        let Some(entry) = self.state.current().filter(|e| e.is_dir() && !e.is_parent) else {
+            return;
+        };
+        // An expanded directory (in the treemap: any) is gone into; a
+        // collapsed one is expanded first.
+        if self.view == ViewMode::Treemap || self.state.is_expanded(ix) {
+            let path = entry.location.clone();
+            self.navigate(path, None, cx);
+        } else {
             self.toggle_expand(ix, cx);
         }
     }
 
-    /// Collapse the expanded directory under the cursor, or jump to the parent row.
+    /// Collapse the expanded directory under the cursor, or jump to the
+    /// parent row; on a top-level row with nothing to collapse, go up a
+    /// directory.
     fn on_collapse(&mut self, _: &CollapseEntry, window: &mut Window, cx: &mut Context<Self>) {
         if self.typing(window, cx) {
             return;
@@ -1695,11 +1705,15 @@ impl FilePanel {
             return;
         }
         let ix = self.state.cursor;
-        if self.state.is_expanded(ix) {
+        if self.view == ViewMode::Treemap {
+            self.go_up(cx);
+        } else if self.state.is_expanded(ix) {
             self.toggle_expand(ix, cx);
         } else if let Some(parent) = self.state.parent_index(ix) {
             self.state.move_cursor_to(parent);
             self.after_cursor_move(cx);
+        } else {
+            self.go_up(cx);
         }
     }
 

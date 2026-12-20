@@ -4,6 +4,13 @@ What changed in each release of VAIS Commander, newest first.
 
 ## Unreleased
 
+### Added
+
+- `←` and `→` also move between directories in the full view: `→` on a
+  directory that is already expanded goes into it, `←` on a top-level row
+  with nothing to collapse goes up to the parent directory. In the treemap
+  they go into the directory under the cursor and back up.
+
 ### Fixed
 
 - The treemap did not always redraw after going into or out of a directory
